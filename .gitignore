@@ -1,0 +1,9 @@
+node_modules/
+.env
+
+# Perfis de browser e transientes (não versionar)
+data/chrome-profile/
+data/output/checkpoint.json
+
+# A saída e as evidências (products_output.*, run.log, summary.json) SÃO entregáveis
+# e devem ser incluídas no envio — por isso NÃO são ignoradas.

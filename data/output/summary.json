@@ -1,0 +1,15 @@
+{
+  "URLs na lista": 999,
+  "URLs processadas": 33,
+  "Sucessos": 21,
+  "Falhas (indisponível/erro)": 12,
+  "Não processadas (pendentes)": 966,
+  "Taxa de sucesso (sobre processadas)": "63.6%",
+  "Tempo total de execução": "19m 3s",
+  "Retentativas": 6,
+  "Reaproveitadas (retomada)": 3,
+  "Fontes de extração": {
+    "site-api": 21
+  },
+  "Interrompido por": "créditos gratuitos do unblocker (ZenRows) esgotados após 33 itens"
+}
