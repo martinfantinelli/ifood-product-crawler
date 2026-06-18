@@ -25,6 +25,12 @@ export function itemIdFromUrl(url) {
   }
 }
 
+/** Extrai o merchantId (UUID da loja) de uma URL pública de produto do iFood. */
+export function merchantIdFromUrl(url) {
+  const m = url.match(/\/([0-9a-f-]{36})\?/i) || url.match(/\/([0-9a-f-]{36})(?:[/?#]|$)/i);
+  return m ? m[1] : null;
+}
+
 /**
  * Formata um número (em reais) como "R$ 39,90".
  * Heurística: inteiros grandes (>= 1000) são interpretados como centavos.

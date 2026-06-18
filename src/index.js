@@ -14,7 +14,7 @@ import { writeOutputs } from './io/output.js';
 import { Checkpoint } from './io/checkpoint.js';
 import { Metrics } from './core/metrics.js';
 import { runPool, withRetry } from './core/queue.js';
-import { createFetcher } from './crawler/fetcher.js';
+import { StealthFetcher } from './crawler/stealthFetcher.js';
 import { extractProduct } from './parser/extract.js';
 
 const NOT_PROCESSED = 'não processada';
@@ -38,21 +38,16 @@ function toRecord(url, product, status, errorMessage) {
 
 /**
  * Processa uma única URL: busca (com retry/backoff) e extrai o produto.
- * @returns {Promise<?import('./constants.js').ProductRecord>} `null` se não
- *   processada (crédito esgotado) — nesse caso a URL fica pendente.
+ * @returns {Promise<import('./constants.js').ProductRecord>}
  */
-async function crawlUrl(url, fetcher, metrics, ctx, runState) {
+async function crawlUrl(url, fetcher, metrics, ctx) {
   let result;
   try {
     result = await withRetry(
       async (attempt) => {
         if (attempt > 0) metrics.recordRetry();
-        const { signals, blocked, httpStatus, authError } = await fetcher.fetch(url, ctx.workerId);
+        const { signals, blocked, httpStatus } = await fetcher.fetch(url, ctx.workerId);
 
-        if (authError) {
-          runState.aborted = true; // crédito/credencial → interrompe a execução
-          return { authError: true };
-        }
         if (blocked) {
           return { retryable: true, reason: `bloqueio anti-bot (status ${httpStatus})` };
         }
@@ -60,7 +55,7 @@ async function crawlUrl(url, fetcher, metrics, ctx, runState) {
         const product = extractProduct(signals, url);
         if (!product || (!product.title && !product.normal_price)) {
           // Resposta OK, porém sem dados = loja fechada / item removido. Não é
-          // transitório → não faz retry (evita gastar crédito do unblocker à toa).
+          // transitório → não faz retry.
           return { reason: 'produto indisponível (loja fechada ou item removido)' };
         }
         return { product };
@@ -72,14 +67,12 @@ async function crawlUrl(url, fetcher, metrics, ctx, runState) {
       }
     );
   } catch (err) {
-    // Rede social de segurança: qualquer exceção inesperada (ex.: timeout do
-    // browser após esgotar retries) isola a URL como erro — NUNCA derruba o run.
+    // Rede de segurança: qualquer exceção inesperada (ex.: timeout do browser
+    // após esgotar retries) isola a URL como erro — NUNCA derruba o run.
     metrics.recordError();
     logger.error({ url, err: err.message }, 'error');
     return toRecord(url, null, 'error', `falha inesperada: ${err.message}`);
   }
-
-  if (result?.authError) return null;
 
   if (result?.product) {
     metrics.recordSuccess(result.product._source);
@@ -120,7 +113,7 @@ function installShutdownHandlers(save, fetcher) {
 }
 
 /** Monta o resumo/evidência da execução a partir das métricas e dos registros. */
-function buildEvidence(metrics, records, aborted) {
+function buildEvidence(metrics, records) {
   const s = metrics.summary();
   const pending = records.filter((r) => r.error_message === NOT_PROCESSED).length;
   return {
@@ -134,7 +127,6 @@ function buildEvidence(metrics, records, aborted) {
     Retentativas: s.retries,
     'Reaproveitadas (retomada)': s.skipped,
     'Fontes de extração': s.bySource,
-    ...(aborted ? { 'Interrompido por': 'créditos do unblocker esgotados' } : {}),
   };
 }
 
@@ -147,10 +139,9 @@ function printSummary(evidence) {
   }
 }
 
-/** Cópia da config segura para log (oculta segredos). */
+/** Cópia da config para log (oculta credenciais dos proxies). */
 function safeConfig() {
-  const { unblockerApiKey, viewport, ...rest } = config;
-  return { ...rest, unblockerApiKey: unblockerApiKey ? '***' : '' };
+  return { ...config, stealthProxies: config.stealthProxies.map((p) => `${p.host}:${p.port}`) };
 }
 
 async function main() {
@@ -167,9 +158,9 @@ async function main() {
   const pending = loadPending(urls, checkpoint, metrics);
   logger.info({ pending: pending.length, skipped: metrics.skipped }, 'após retomada');
 
-  const fetcher = createFetcher(logger);
-  await fetcher.init(pending); // ifood-batch agrupa as URLs por loja aqui
-  logger.info({ fetcher: config.fetcher }, 'fetcher inicializado');
+  const fetcher = new StealthFetcher(logger);
+  await fetcher.init(pending);
+  logger.info('fetcher stealth inicializado');
 
   let sinceSave = 0;
   const save = () => {
@@ -181,14 +172,11 @@ async function main() {
   };
   installShutdownHandlers(save, fetcher);
 
-  const runState = { aborted: false };
   try {
     await runPool(
       pending,
       async (url, ctx) => {
-        if (runState.aborted) return; // crédito esgotado → não tenta os demais
-        const record = await crawlUrl(url, fetcher, metrics, ctx, runState);
-        if (!record) return; // pendente (sem crédito)
+        const record = await crawlUrl(url, fetcher, metrics, ctx);
         checkpoint.set(url, record);
         if (++sinceSave >= 10) {
           sinceSave = 0;
@@ -209,12 +197,6 @@ async function main() {
     await fetcher.close().catch(() => {});
   }
 
-  if (runState.aborted) {
-    logger.warn(
-      'execução interrompida: créditos do unblocker esgotados — itens restantes ficam pendentes no checkpoint (rode novamente para retomar)'
-    );
-  }
-
   // Saída final na ordem original; URLs não alcançadas viram "não processada".
   const records = urls.map((u) => checkpoint.get(u) || toRecord(u, null, 'error', NOT_PROCESSED));
   const outputs = writeOutputs(
@@ -222,7 +204,7 @@ async function main() {
     { outputDir: config.outputDir, basename: config.outputBasename }
   );
 
-  const evidence = buildEvidence(metrics, records, runState.aborted);
+  const evidence = buildEvidence(metrics, records);
   fs.writeFileSync(path.join(config.outputDir, 'summary.json'), JSON.stringify(evidence, null, 2));
 
   logger.info({ outputs }, 'arquivos de saída gerados');

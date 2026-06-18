@@ -10,15 +10,8 @@
 /** Base do CDN de imagens de itens do catálogo iFood (para paths relativos). */
 export const IFOOD_IMAGE_CDN = 'https://static-images.ifood.com.br/image/upload/t_high/pratos/';
 
-/** Endpoint interno (site-api) que devolve um item de catálogo por id. */
-export const ifoodItemApiUrl = (merchantId, itemId) =>
-  `https://www.ifood.com.br/site-api/v1/merchants/restaurant/${merchantId}/items/${itemId}`;
-
 /** Preço em reais no texto livre: `R$ 1.234,56`. */
 export const PRICE_RE = /R\$\s?\d{1,3}(?:\.\d{3})*,\d{2}/g;
-
-/** UUID (36 chars) — usado para extrair merchantId/itemId de URLs. */
-export const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 
 /** Conteúdo que sinaliza bloqueio/desafio anti-bot na resposta. */
 export const BLOCK_PATTERNS =
@@ -86,11 +79,10 @@ export const OUTPUT_FIELDS = [
  */
 
 /**
- * @typedef {Object} FetchResult  Contrato comum de todo fetcher.
+ * @typedef {Object} FetchResult  Contrato do fetcher.
  * @property {Signals} signals
  * @property {boolean} blocked      Bloqueio anti-bot/temporário → elegível a retry.
  * @property {?number} httpStatus
- * @property {boolean} [authError]  Falha de crédito/credencial → aborta execução.
  */
 
 /**
